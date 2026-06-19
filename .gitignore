@@ -1,0 +1,66 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.egg-info/
+.eggs/
+build/
+dist/
+develop-eggs/
+downloads/
+eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg
+MANIFEST
+
+# Virtual environments
+.venv/
+.venv312/
+venv/
+env/
+ENV/
+
+# Testing & caching
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+.tox/
+.nox/
+coverage.xml
+*.cover
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# Project specific
+output/
+prism_reports/
+test_projects/
+demo_backend/target/
+*.log
+
+# Secrets & local config
+.env
+.env.local
+*.secret
+config_local.yaml
+config_local.json
+
+# Git installer artifacts
+GitInstaller.exe
+install_git.py

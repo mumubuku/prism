@@ -170,7 +170,8 @@ def execute_chain_links_tool(chains_json: str, base_url: str = "http://localhost
         if not isinstance(chains_data, list):
             chains_data = [chains_data]
 
-        executor = ChainExecutor(base_url)
+        config = _get_config()
+        executor = ChainExecutor(base_url, auth=config.target.auth)
         results = []
 
         for chain_data in chains_data:

@@ -141,6 +141,11 @@ class ChainExecutor:
                         snapshot_key = f"_snapshot_{step.step_order}"
                         context[snapshot_key] = resp_body
 
+                        if step.method == HttpMethod.GET and passed:
+                            if "initial_state" not in context:
+                                context["initial_state"] = resp_body
+                            context["final_state"] = resp_body
+
                 except Exception as e:
                     elapsed = (time.time() - start_time) * 1000
                     all_passed = False
@@ -208,20 +213,20 @@ class ChainExecutor:
             passed = False
             detail = ""
 
-            if any(kw in assertion.lower() for kw in ["恢复", "restore", "revert", "rollback", "初始", "initial", "original", "balance", "余额", "quota", "库存", "stock", "inventory", "count", "数量"]):
+            if any(kw in assertion.lower() for kw in ["恢复", "restore", "revert", "rollback", "初始", "initial", "original", "balance", "余额", "quota", "库存", "stock", "inventory"]):
                 initial = context.get("initial_state")
                 final = context.get("final_state")
-                if initial and final:
-                    diffs = self._compare_dicts(initial, final)
-                    if diffs:
+                if initial and final and isinstance(initial, dict) and isinstance(final, dict):
+                    numeric_diffs = self._compare_numeric_fields(initial, final)
+                    if numeric_diffs:
                         passed = False
-                        detail = f"状态未恢复: {', '.join(diffs)}"
+                        detail = f"数值未恢复: {', '.join(numeric_diffs)}"
                     else:
                         passed = True
-                        detail = "状态已恢复到初始值"
+                        detail = "数值已恢复到初始值"
                 else:
-                    passed = True
-                    detail = "恢复断言无法自动验证（缺少初始/最终状态快照）"
+                    passed = False
+                    detail = "恢复断言无法验证：缺少初始/最终状态快照"
 
             elif any(kw in assertion.lower() for kw in ["状态", "status", "state", "转换", "transition"]):
                 last_result = step_results[-1] if step_results else None
@@ -259,6 +264,31 @@ class ChainExecutor:
                         diffs.append(f"{key}.{sd}")
                 elif initial[key] != final[key]:
                     diffs.append(f"{key}: {initial[key]} -> {final[key]}")
+        return diffs
+
+    def _compare_numeric_fields(self, initial: dict, final: dict) -> list[str]:
+        diffs = []
+        numeric_keywords = ("balance", "count", "amount", "quota", "days", "stock", "remaining", "total", "used", "left", "余额", "数量", "库存", "剩余")
+        for key in initial:
+            if key not in final:
+                continue
+            val_init = initial[key]
+            val_final = final[key]
+            if isinstance(val_init, (int, float)) and isinstance(val_final, (int, float)):
+                if abs(val_init - val_final) > 1e-9:
+                    diffs.append(f"{key}: {val_init} -> {val_final}")
+            elif isinstance(val_init, dict) and isinstance(val_final, dict):
+                sub_diffs = self._compare_numeric_fields(val_init, val_final)
+                for sd in sub_diffs:
+                    diffs.append(f"{key}.{sd}")
+            elif isinstance(val_init, str) and isinstance(val_final, str):
+                key_lower = key.lower()
+                if any(nk in key_lower for nk in numeric_keywords):
+                    try:
+                        if abs(float(val_init) - float(val_final)) > 1e-9:
+                            diffs.append(f"{key}: {val_init} -> {val_final}")
+                    except ValueError:
+                        pass
         return diffs
 
     def _extract_nested_value(self, data: dict, path: str):

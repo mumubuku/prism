@@ -1,11 +1,13 @@
 import httpx
 import json
 import time
+import base64
+
 from prism.models.schemas import (
     TestStep, TestExecution, TestSuite, TestReport,
     HttpRequestLog, HttpResponseLog,
 )
-from prism.models.config import PrismConfig
+from prism.models.config import PrismConfig, AuthConfig
 
 
 class ApiInvoker:
@@ -14,11 +16,45 @@ class ApiInvoker:
         self.config = config
         self.base_url = config.target.base_url.rstrip("/")
         self.timeout = config.strategy.request_timeout_seconds
+        self.auth = config.target.auth
+        self._dynamic_token: str | None = None
         self.session_headers: dict[str, str] = {
             "Content-Type": "application/json",
             "Accept": "application/json",
         }
         self.auth_token: str | None = None
+        self._apply_static_auth()
+
+    def _apply_static_auth(self) -> None:
+        if self.auth.auth_type == "basic" and self.auth.username:
+            credentials = base64.b64encode(
+                f"{self.auth.username}:{self.auth.password}".encode()
+            ).decode()
+            self.session_headers["Authorization"] = f"Basic {credentials}"
+        elif self.auth.auth_type == "bearer" and self.auth.token:
+            self.session_headers["Authorization"] = f"Bearer {self.auth.token}"
+        elif self.auth.auth_type == "api_key" and self.auth.api_key_value:
+            if self.auth.api_key_location == "header":
+                self.session_headers[self.auth.api_key_name] = self.auth.api_key_value
+
+    def _acquire_dynamic_token(self, client: httpx.Client) -> None:
+        if self.auth.auth_type != "bearer" or self.auth.token or not self.auth.login_url:
+            return
+        login_url = f"{self.base_url}{self.auth.login_url}"
+        try:
+            resp = client.request(
+                method="POST",
+                url=login_url,
+                headers={"Content-Type": "application/json"},
+                json=self.auth.login_body,
+            )
+            if resp.status_code < 300:
+                body = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
+                self._dynamic_token = str(body.get(self.auth.login_token_field, ""))
+                if self._dynamic_token:
+                    self.session_headers["Authorization"] = f"Bearer {self._dynamic_token}"
+        except Exception:
+            self._dynamic_token = None
 
     def set_auth_token(self, token: str, header_name: str = "Authorization", prefix: str = "Bearer "):
         self.auth_token = token
@@ -40,6 +76,8 @@ class ApiInvoker:
         start_time = time.time()
         try:
             with httpx.Client(timeout=self.timeout, verify=False) as client:
+                if not self._dynamic_token and self.auth.auth_type == "bearer" and self.auth.login_url:
+                    self._acquire_dynamic_token(client)
                 response = client.request(
                     method=step.method.value,
                     url=url,

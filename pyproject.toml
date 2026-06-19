@@ -1,0 +1,38 @@
+[project]
+name = "prism"
+version = "0.2.0"
+description = "Prism - 后端AI代码逻辑问题发现Agent，基于DeepAgents实现闭环测试验证"
+requires-python = ">=3.12"
+dependencies = [
+    "deepagents>=0.4.12",
+    "langchain>=0.2.0",
+    "langchain-core>=0.2.0",
+    "langchain-openai>=0.1.0",
+    "langgraph>=0.1.0",
+    "pydantic>=2.0.0",
+    "httpx>=0.27.0",
+    "rich>=13.0.0",
+    "click>=8.0.0",
+    "pyyaml>=6.0",
+    "jinja2>=3.1.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.23.0",
+    "ruff>=0.4.0",
+]
+
+[project.scripts]
+prism = "prism.cli:main"
+
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["prism*"]
+
+[tool.pytest.ini_options]
+python_classes = ["!TestSuite", "!TestCase", "!TestReport", "!TestResult", "!TestStep", "Test*"]

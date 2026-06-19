@@ -28,42 +28,23 @@ class BugAnalyzerAgent:
                 if not execution.passed:
                     failed_executions.append(execution)
 
-        chain_failures = []
         chain_assertion_failures = []
         if state.chain_executions:
             for ce in state.chain_executions:
                 if not ce.passed:
-                    chain_failures.append(ce)
-                    bug_reports.append(BugReport(
-                        title=f"链路测试失败: {ce.chain_name}",
-                        severity=Severity.HIGH,
-                        description=ce.error_message or "链路执行失败",
-                        api_endpoint="chain",
-                        expected_behavior="所有链路步骤应通过",
-                        actual_behavior=ce.error_message or "步骤执行失败",
-                        confidence=0.7,
-                    ))
-
-                    for sr in ce.step_results:
-                        if not sr.passed and sr.response:
-                            actual_code = sr.response.status_code
-                            actual_body = sr.response.body if isinstance(sr.response.body, dict) else {}
-                            detail_msg = actual_body.get("detail", actual_body.get("message", ""))
-                            severity = Severity.HIGH
-                            if actual_code == 200:
-                                severity = Severity.CRITICAL
-
-                            bug_reports.append(BugReport(
-                                title=f"异常行为: {sr.test_case_name}",
-                                severity=severity,
-                                description=f"期望HTTP {sr.error_message or '409'}, 实际HTTP {actual_code}. {detail_msg}",
-                                api_endpoint=sr.request.url if sr.request else "",
-                                expected_behavior=sr.error_message or "应返回409 Conflict",
-                                actual_behavior=f"HTTP {actual_code}: {detail_msg or str(actual_body)[:200]}",
-                                request_detail=json.dumps(sr.request.body, ensure_ascii=False) if sr.request and sr.request.body else "",
-                                response_detail=json.dumps(actual_body, ensure_ascii=False)[:500] if isinstance(actual_body, dict) else str(actual_body)[:200],
-                                confidence=0.85 if actual_code == 200 else 0.7,
-                            ))
+                    root_cause = self._find_root_cause_step(ce)
+                    if root_cause:
+                        bug_reports.append(self._build_chain_bug_report(ce, root_cause))
+                    else:
+                        bug_reports.append(BugReport(
+                            title=f"链路测试失败: {ce.chain_name}",
+                            severity=Severity.HIGH,
+                            description=ce.error_message or "链路执行失败",
+                            api_endpoint="chain",
+                            expected_behavior="所有链路步骤应通过",
+                            actual_behavior=ce.error_message or "步骤执行失败",
+                            confidence=0.7,
+                        ))
 
                 for ar in ce.state_assertion_results:
                     if not ar.get("passed", True):
@@ -102,6 +83,46 @@ class BugAnalyzerAgent:
                 print(f"    - [{b.severity.value}] {b.title}")
 
         return state
+
+    def _find_root_cause_step(self, ce) -> object | None:
+        for sr in ce.step_results:
+            if not sr.passed:
+                return sr
+        return None
+
+    def _build_chain_bug_report(self, ce, root_cause) -> BugReport:
+        actual_code = root_cause.response.status_code if root_cause.response else None
+        actual_body = {}
+        detail_msg = ""
+        if root_cause.response and isinstance(root_cause.response.body, dict):
+            actual_body = root_cause.response.body
+            detail_msg = actual_body.get("detail", actual_body.get("message", ""))
+
+        severity = Severity.HIGH
+        if actual_code == 200 and root_cause.error_message and "409" in root_cause.error_message:
+            severity = Severity.CRITICAL
+        elif actual_code and actual_code >= 500:
+            severity = Severity.CRITICAL
+
+        cascade_count = sum(1 for sr in ce.step_results if not sr.passed) - 1
+
+        description = f"链路 [{ce.chain_name}] 在步骤 [{root_cause.test_case_name}] 失败（根因）。"
+        if cascade_count > 0:
+            description += f" 此失败导致后续 {cascade_count} 个步骤级联失败。"
+        if detail_msg:
+            description += f" 服务端返回: {detail_msg}"
+
+        return BugReport(
+            title=f"链路根因失败: {root_cause.test_case_name} (in {ce.chain_name})",
+            severity=severity,
+            description=description,
+            api_endpoint=root_cause.request.url if root_cause.request else "",
+            expected_behavior=root_cause.error_message or f"步骤应成功 (HTTP {actual_code})",
+            actual_behavior=f"HTTP {actual_code}: {detail_msg or str(actual_body)[:200]}" if actual_code else root_cause.error_message or "无响应",
+            request_detail=json.dumps(root_cause.request.body, ensure_ascii=False) if root_cause.request and root_cause.request.body else "",
+            response_detail=json.dumps(actual_body, ensure_ascii=False)[:500] if isinstance(actual_body, dict) else str(actual_body)[:200],
+            confidence=0.85 if actual_code == 200 else 0.75,
+        )
 
     def _analyze_with_llm(self, state: PrismState, failed: list) -> list[BugReport]:
         endpoints_summary = self._format_endpoints(state)
@@ -245,21 +266,3 @@ class BugAnalyzerAgent:
 
         return reports
 
-    def _generate_basic_bug_reports(self, failed: list) -> list[BugReport]:
-        reports = []
-        for ex in failed:
-            detail = ex.error_message or "Test failed"
-            if ex.response:
-                detail += f" [HTTP {ex.response.status_code}]"
-
-            reports.append(BugReport(
-                title=f"Test failure: {ex.test_case_name}",
-                severity=Severity.MEDIUM,
-                description=detail,
-                api_endpoint=ex.request.url if ex.request else "",
-                request_detail=json.dumps(ex.request.body, ensure_ascii=False) if ex.request and ex.request.body else "",
-                expected_behavior="Test should pass",
-                actual_behavior=detail,
-                confidence=0.6,
-            ))
-        return reports
